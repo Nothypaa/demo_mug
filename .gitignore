@@ -1,0 +1,17 @@
+# Dependencies
+node_modules/
+
+# Runtime SQLite database (rebuilt from db.js seed)
+mugstore.db
+mugstore.db-shm
+mugstore.db-wal
+*.sqlite
+*.sqlite3
+
+# Environment / secrets
+.env
+.env.*
+
+# OS / editor noise
+Thumbs.db
+.DS_Store

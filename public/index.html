@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MugStore — Smart Connected Mugs</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/mug-scroll/mug-scroll.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="/">
+        <span class="brand-mark">☕</span>
+        <span class="brand-name">MugStore</span>
+        <span class="brand-tag">smart</span>
+      </a>
+      <nav class="nav">
+        <a href="#shop">Smart Mugs</a>
+        <a href="#how">How it works</a>
+        <a href="#story">The App</a>
+      </nav>
+      <button class="cart-btn" id="cartBtn" aria-label="Open cart">
+        🛒 <span class="cart-count" id="cartCount">0</span>
+      </button>
+    </div>
+  </header>
+
+  <section class="hero">
+    <div class="wrap hero-inner">
+      <div class="hero-copy">
+        <p class="eyebrow">Connected · Self-heating · App-controlled</p>
+        <h1>Your coffee,<br>always perfect.</h1>
+        <p class="lede">The MugStore Smart Mug keeps your drink at the exact temperature
+          you set from your phone. Bluetooth, a companion app, and all-day warmth
+          on the wireless charging coaster.</p>
+        <a class="btn btn-primary" href="#shop">Shop Smart Mugs</a>
+        <p class="promo-hint">Use code <strong>WELCOME10</strong> for 10% off your first order</p>
+      </div>
+      <div class="hero-art" aria-hidden="true">
+        <div class="mug-dock" data-mug="from"></div>
+        <span class="hero-chip chip-temp">55°C</span>
+        <span class="hero-chip chip-bt">ᛒ Bluetooth</span>
+        <span class="hero-chip chip-batt">🔋 2h</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="how" id="how">
+    <div class="wrap how-inner">
+      <div class="mug-dock" data-mug="to"></div>
+      <div class="how-steps">
+        <div class="how-step"><div class="how-ico">📲</div><h3>Pair it</h3>
+          <p>Open the MugStore app and connect over Bluetooth in seconds.</p></div>
+        <div class="how-step"><div class="how-ico">🌡️</div><h3>Set your temp</h3>
+          <p>Choose your perfect temperature, from 50 °C to 65 °C.</p></div>
+        <div class="how-step"><div class="how-ico">♨️</div><h3>Sip all day</h3>
+          <p>The mug self-heats; the charging coaster keeps it going.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <main class="wrap" id="shop">
+    <div class="section-head">
+      <h2>The Smart Mug Lineup</h2>
+      <p>One connected experience, five designs — plus the accessories that complete it.</p>
+    </div>
+    <div class="grid" id="productGrid"></div>
+  </main>
+
+  <section class="story" id="story">
+    <div class="wrap story-inner">
+      <h2>One app. Every mug.</h2>
+      <p>The MugStore companion app remembers your favourite temperature, shows battery
+        at a glance, and lets you fine-tune each sip. Firmware updates roll out over the
+        air, so your Smart Mug keeps getting smarter.</p>
+    </div>
+  </section>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>© MugStore Smart · Demonstration environment — fictional products, simulated payments.</p>
+      <p class="foot-admin"><a href="/admin">Staff · Orders dashboard →</a></p>
+    </div>
+  </footer>
+
+  <!-- Cart drawer -->
+  <div class="drawer-overlay" id="overlay"></div>
+  <aside class="cart-drawer" id="cartDrawer" aria-label="Shopping cart">
+    <div class="drawer-head">
+      <h3>Your Cart</h3>
+      <button class="close-btn" id="closeCart" aria-label="Close">✕</button>
+    </div>
+
+    <div class="cart-items" id="cartItems"></div>
+
+    <div class="promo-row">
+      <input type="text" id="promoInput" placeholder="Promo code (try WELCOME10)" />
+      <button class="btn btn-ghost" id="applyPromo">Apply</button>
+    </div>
+    <p class="promo-msg" id="promoMsg"></p>
+
+    <div class="totals">
+      <div class="totline"><span>Subtotal</span><span id="sumSubtotal">€0.00</span></div>
+      <div class="totline discount" id="discountLine" hidden>
+        <span id="discountLabel">Discount</span><span id="sumDiscount">−€0.00</span>
+      </div>
+      <div class="totline grand"><span>Total</span><span id="sumTotal">€0.00</span></div>
+    </div>
+
+    <button class="btn btn-primary btn-block" id="checkoutBtn">Checkout securely</button>
+  </aside>
+
+  <!-- Order confirmation -->
+  <div class="modal-overlay" id="modalOverlay">
+    <div class="modal" id="orderModal">
+      <div class="modal-check">✓</div>
+      <h3>Order confirmed</h3>
+      <p class="modal-sub" id="orderId"></p>
+      <div class="receipt" id="receipt"></div>
+      <button class="btn btn-primary btn-block" id="modalClose">Continue shopping</button>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+  <script>window.MUG_SCROLL_CONFIG = { logoColor: "#E31937", mugColor: "#ffffff" };</script>
+  <script src="/mug-scroll/vendor/three.min.js"></script>
+  <script src="/mug-scroll/mug-scroll.js"></script>
+</body>
+</html>

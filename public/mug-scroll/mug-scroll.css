@@ -1,0 +1,30 @@
+/* mug-scroll.css
+   Required: the canvas rule. Optional: .mug-dock, the ring graphic behind each anchor. */
+
+/* One transparent canvas over the whole viewport. It never catches clicks.
+   Raise or lower z-index to decide what the mug flies over (keep it below sticky headers and modals). */
+#mug-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 5;
+}
+
+/* Optional anchor styling: a square box with three target rings.
+   Any element works as an anchor as long as it has a width and a height.
+   Set --mug-ring to a line colour that suits the section background. */
+.mug-dock {
+  width: min(100%, 440px);
+  aspect-ratio: 1;
+  justify-self: center;
+  border-radius: 50%;
+  background: repeating-radial-gradient(
+    circle closest-side,
+    transparent 0,
+    transparent calc(33.33% - 1px),
+    var(--mug-ring, rgba(128, 128, 128, .35)) calc(33.33% - 1px),
+    var(--mug-ring, rgba(128, 128, 128, .35)) 33.33%
+  );
+}

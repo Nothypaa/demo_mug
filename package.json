@@ -1,0 +1,14 @@
+{
+  "name": "mugstore",
+  "version": "2.0.0",
+  "private": true,
+  "description": "MugStore — connected smart mug demo store (security demonstration)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "seed": "node db.js --seed"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}

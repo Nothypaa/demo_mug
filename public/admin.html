@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MugStore — Orders</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body class="admin">
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="/">
+        <span class="brand-mark">☕</span>
+        <span class="brand-name">MugStore</span>
+        <span class="brand-tag staff">staff</span>
+      </a>
+      <nav class="nav"><a href="/">← Back to store</a></nav>
+      <button class="btn btn-ghost" id="refreshBtn">↻ Refresh</button>
+    </div>
+  </header>
+
+  <main class="wrap admin-main">
+    <div class="admin-head">
+      <h1>Orders</h1>
+      <p>Record of all orders placed on the store.</p>
+    </div>
+
+    <div class="stat-row" id="stats"></div>
+
+    <div class="table-wrap">
+      <table class="orders">
+        <thead>
+          <tr>
+            <th>Order</th><th>Time</th><th>Items</th><th>Subtotal</th>
+            <th>Promo</th><th>Total</th>
+          </tr>
+        </thead>
+        <tbody id="ordersBody"></tbody>
+      </table>
+    </div>
+    <p class="empty" id="emptyMsg" hidden>No orders yet. Place one on the store, then refresh.</p>
+  </main>
+
+  <script src="/admin.js"></script>
+</body>
+</html>
