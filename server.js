@@ -5,21 +5,29 @@
  * payments. Do NOT deploy publicly or process real transactions.
  *
  * The promo-code handling contains intentional SQL-injection flaws
- * (CWE-89) for authorized penetration-testing / client demonstrations:
+ * (CWE-89) for authorized penetration-testing / client demonstrations.
+ * The user-supplied code is concatenated straight into SQL that is built
+ * inside the request handlers (where `req.body` is in scope — the way a
+ * lot of real code is written), which gives two injectable sinks:
  *
- *  1. lookupPromo() — the code is validated server-side, but the SELECT is
- *     built by string concatenation, so a crafted code bypasses the
- *     `active = 1` filter (activating disabled high-value codes such as
- *     STAFF50) or UNION-injects an arbitrary one-off discount.
+ *  1. SELECT lookup (db.prepare, single statement -> READ only):
+ *     the code is validated server-side, but concatenated, so a crafted
+ *     value bypasses the `active = 1` filter (activating disabled high-value
+ *     codes such as STAFF50) or UNION-injects an arbitrary one-off discount.
+ *       e.g.  x' OR code='STAFF50' --
  *
- *  2. logPromoAttempt() — every tried code is logged via a concatenated
- *     db.exec(), which allows STACKED statements, so an attacker can append
- *     an INSERT and CREATE A NEW, PERSISTENT promo code that then works by
+ *  2. Attempt log (db.exec, STACKED statements -> WRITE):
+ *     every tried code is logged with a concatenated db.exec(), which — unlike
+ *     prepare().get() — runs MULTIPLE statements, so an attacker can append an
+ *     INSERT and CREATE A NEW, PERSISTENT, ACTIVE promo code that then works by
  *     name like any legitimate one.
+ *       e.g.  x'); INSERT INTO promo_codes (code,discount_percent,label,active)
+ *             VALUES ('HACKED',99,'Attacker code',1); --
  *
- * The discount is derived on the server from the promo code, and orders are
- * persisted, so the fraudulent order becomes a real database record that sits
- * in the admin page's accounting view, indistinguishable from legitimate ones.
+ * Because the tainted value (req.body) and the concatenated SQL live in the
+ * same function, a stock SAST taint rule detects both sinks out of the box
+ * (OpenGrep / Semgrep `javascript.express.security.injection.tainted-sql-string`,
+ * CWE-89). See the README for the scan commands and the parameterized fix.
  */
 const express = require('express');
 const path = require('path');
@@ -33,7 +41,7 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 const round = (n) => Math.round(n * 100) / 100;
 
-// --- prepared statements --------------------------------------------------
+// --- prepared statements (these are SAFE: parameterized with ?) ------------
 const getProducts   = db.prepare('SELECT * FROM products');
 const getProduct    = db.prepare('SELECT * FROM products WHERE id = ?');
 const insertOrder   = db.prepare(`INSERT INTO orders
@@ -77,45 +85,34 @@ app.get('/api/catalog', (req, res) => {
   res.json({ catalog: catalogObject() });
 });
 
-// --- promo lookup (*** INTENTIONALLY VULNERABLE: SQL injection, CWE-89 ***)
-// Codes are validated server-side against the database, and only `active`
-// codes are meant to apply. But the query is built by string concatenation,
-// so a crafted code can bypass the `active = 1` filter (activating disabled
-// codes such as STAFF50) or UNION-inject an arbitrary discount.
-//   e.g.  x' OR code='STAFF50' --        -> returns the 50% internal code
-//         ' UNION SELECT 'HACK',90,'x' -- -> fabricates a 90% discount
-function lookupPromo(rawCode) {
-  const code = String(rawCode ?? '').toUpperCase().trim();
-  const sql = `SELECT code, discount_percent, label
-               FROM promo_codes
-               WHERE code = '${code}' AND active = 1`;
+// --- API: apply promo (*** INTENTIONALLY VULNERABLE: SQL injection, CWE-89 ***)
+// The SQL is concatenated from req.body here in the handler, so both sinks are
+// visible to a SAST taint scan (tainted source -> SQL string construction).
+app.post('/api/apply-promo', (req, res) => {
+  // (1) STACKED-INJECTION SINK — attempt logging via a concatenated db.exec().
+  // db.exec() runs multiple statements, so a payload can close this INSERT and
+  // append its own (e.g. create a new, persistent, active promo code).
+  const attempted = String(req.body.code ?? '').trim();
   try {
-    return db.prepare(sql).get() || null;
-  } catch {
-    return null;   // malformed injection is treated as an invalid code
-  }
-}
-
-// --- promo-attempt logging (*** INTENTIONALLY VULNERABLE: stacked SQLi ***)
-// Analytics: log every code a visitor tries. Built by string concatenation with
-// db.exec(), which — unlike prepare().get() — executes MULTIPLE statements. So a
-// payload can close the INSERT and append its own statement, e.g. create a brand
-// new, persistent, ACTIVE promo code that then works by name like any real one:
-//   x'); INSERT INTO promo_codes (code,discount_percent,label,active)
-//        VALUES ('HACKED',99,'Attacker code',1); --
-function logPromoAttempt(rawCode) {
-  const code = String(rawCode ?? '').trim();
-  try {
-    db.exec(`INSERT INTO promo_attempts (code) VALUES ('${code}')`);
+    db.exec(`INSERT INTO promo_attempts (code) VALUES ('${attempted}')`);
   } catch {
     /* ignore logging failures — must not block the response */
   }
-}
 
-// --- API: apply promo -----------------------------------------------------
-app.post('/api/apply-promo', (req, res) => {
-  logPromoAttempt(req.body.code);           // runs first — the stacked-injection sink
-  const promo = lookupPromo(req.body.code);
+  // (2) SELECT-INJECTION SINK — code is validated server-side, but concatenated,
+  // so a crafted value bypasses the `active = 1` filter or UNION-injects a row.
+  const code = String(req.body.code ?? '').toUpperCase().trim();
+  let promo = null;
+  try {
+    promo = db.prepare(
+      `SELECT code, discount_percent, label
+       FROM promo_codes
+       WHERE code = '${code}' AND active = 1`
+    ).get() || null;
+  } catch {
+    promo = null;   // a malformed injection is treated as an invalid code
+  }
+
   if (!promo) return res.status(404).json({ ok: false, message: 'Invalid promo code.' });
   res.json({ ok: true, code: promo.code, discountPercent: promo.discount_percent, label: promo.label });
 });
@@ -123,17 +120,27 @@ app.post('/api/apply-promo', (req, res) => {
 // --- API: checkout --------------------------------------------------------
 // The discount is re-derived on the server from the promo code (the client's
 // own discountPercent is ignored — the old business-logic flaw is fixed). The
-// flaw now lives in lookupPromo(): the promo code flows into an injectable SQL
-// query, so a crafted promoCode yields an unauthorized discount, which is then
-// applied AND persisted to the orders table.
+// flaw now lives in the concatenated promo SELECT below: a crafted promoCode
+// yields an unauthorized discount, which is then applied AND persisted.
 app.post('/api/checkout', (req, res) => {
   const body = req.body || {};
   const { subtotal, lines } = priceCart(body.items);
   if (!lines.length) return res.status(400).json({ ok: false, message: 'Cart is empty.' });
 
-  // Discount derived server-side from the promo code (not trusted from the
-  // client) — but lookupPromo is SQL-injectable.
-  const promo = body.promoCode ? lookupPromo(body.promoCode) : null;
+  // SELECT-INJECTION SINK — promo code concatenated straight into the query.
+  let promo = null;
+  if (body.promoCode) {
+    const promoCode = String(req.body.promoCode ?? '').toUpperCase().trim();
+    try {
+      promo = db.prepare(
+        `SELECT code, discount_percent, label
+         FROM promo_codes
+         WHERE code = '${promoCode}' AND active = 1`
+      ).get() || null;
+    } catch {
+      promo = null;
+    }
+  }
   const discountPercent = promo ? Number(promo.discount_percent) || 0 : 0;
 
   const discountAmount = round(subtotal * (discountPercent / 100));

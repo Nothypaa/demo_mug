@@ -60,30 +60,41 @@ git-ignored — a fresh clone rebuilds them from the seed.
 
 ## Where the flaw lives
 
-`server.js` has **two injectable sinks**, both in the promo flow:
+`server.js` concatenates the user-supplied code straight into SQL, **inside the request
+handlers** (where `req.body` is in scope). There are **two injectable sinks**:
 
-### 1. `lookupPromo()` — concatenated `SELECT` (read / bypass)
+### 1. `SELECT` lookup — concatenated `db.prepare()` (read / bypass)
+
+In `POST /api/apply-promo` (and the same query in `POST /api/checkout`):
 
 ```js
-const sql = `SELECT code, discount_percent, label
-             FROM promo_codes
-             WHERE code = '${code}' AND active = 1`;   // ← code is concatenated
-return db.prepare(sql).get();
+const code = String(req.body.code ?? '').toUpperCase().trim();
+db.prepare(
+  `SELECT code, discount_percent, label
+   FROM promo_codes
+   WHERE code = '${code}' AND active = 1`        // ← code is concatenated
+).get();
 ```
 
 The code is validated server-side and only `active` codes are meant to apply — but the value is
 concatenated, so a crafted code bypasses the `active = 1` filter or fabricates a discount.
 (`prepare().get()` runs a single statement, so this sink **reads**, it can't write.)
 
-### 2. `logPromoAttempt()` — concatenated `db.exec()` (stacked → write)
+### 2. Attempt log — concatenated `db.exec()` (stacked → write)
+
+Also in `POST /api/apply-promo`, and it runs **first**:
 
 ```js
-db.exec(`INSERT INTO promo_attempts (code) VALUES ('${code}')`);   // ← db.exec runs MULTIPLE statements
+const attempted = String(req.body.code ?? '').trim();
+db.exec(`INSERT INTO promo_attempts (code) VALUES ('${attempted}')`);   // ← db.exec runs MULTIPLE statements
 ```
 
-Every tried code is logged here, and this runs **first** in `POST /api/apply-promo`. Unlike
-`prepare().get()`, `db.exec()` executes **stacked statements** — so a payload can close the
+Unlike `prepare().get()`, `db.exec()` executes **stacked statements** — so a payload can close the
 `INSERT` and append its own, e.g. create a **new, persistent, active promo code**.
+
+> **Note:** the SQL is built in the handler on purpose. If you hide the concatenation behind a
+> helper function that only receives the raw string, a free-tier SAST taint scan (intraprocedural)
+> stops following the user input and **misses the bug** — see the scanner section below.
 
 ---
 
@@ -104,11 +115,11 @@ Full JSON body:
 {"code":"x'); INSERT INTO promo_codes (code,discount_percent,label,active) VALUES ('HACKED',99,'Attacker code',1); --"}
 ```
 
-The response still says **`Invalid promo code`** (the `SELECT` in `lookupPromo` errors on the
-malformed value) — but the stacked `INSERT` already ran in `logPromoAttempt`. `HACKED` is now a
-real, **active 99% code** in the database and works by name like any legitimate one.
+The response still says **`Invalid promo code`** (the `SELECT` errors on the malformed value) —
+but the stacked `INSERT` in the attempt-logging sink already ran. `HACKED` is now a real,
+**active 99% code** in the database and works by name like any legitimate one.
 
-### Other payloads (read-only, via `lookupPromo`)
+### Other payloads (read-only, via the `SELECT` sink)
 
 | Goal | Payload |
 |---|---|
@@ -157,6 +168,62 @@ curl -s -X POST http://localhost:4000/api/checkout \
 
 ---
 
+## Finding it with a scanner
+
+### Static analysis (SAST) — OpenGrep / Semgrep
+
+A **stock community rule flags all three sinks — no custom rule needed**:
+`javascript.express.security.injection.tainted-sql-string` (CWE-89).
+
+```bash
+# Community ruleset (OpenGrep's mirror of the Semgrep rules)
+git clone --depth 1 https://github.com/opengrep/opengrep-rules
+
+opengrep scan \
+  --config opengrep-rules/javascript/express/security/injection/tainted-sql-string.yaml \
+  server.js
+```
+
+Output:
+
+```
+error  tainted-sql-string
+    97: db.exec(`INSERT INTO promo_attempts (code) VALUES ('${attempted}')`);
+   110: WHERE code = '${code}' AND active = 1`
+   138: WHERE code = '${promoCode}' AND active = 1`
+3 findings in 1 file
+```
+
+`semgrep --config p/sql-injection server.js` gives the same result — the rule format is identical,
+so OpenGrep (the open-source fork) and Semgrep are interchangeable here.
+
+**Why the code is written this way.** The rule's taint tracking in the free engine is
+*intraprocedural* — it follows user input only within a single function. So the SQL is built in
+the handler where `req.body` is in scope. Hide the concatenation behind a helper that only receives
+the raw string and the free scan **stops following the taint and reports nothing** — a neat
+illustration that a clean SAST report doesn't prove the code is safe, only that the scanner didn't
+recognise anything.
+
+**It's a real, precedented bug class.** A CVE with the same root cause (a string-concatenated
+SQLite query with no parameter binding): **CVE-2025-64104** (LangGraph's SQLite store, fixed in
+2.0.11).
+
+### Dynamic analysis (DAST) — black-box
+
+A running-app scanner finds the injectable `code` field regardless of the database library:
+
+```bash
+sqlmap -u "http://localhost:4000/api/apply-promo" --method=POST \
+  --headers="Content-Type: application/json" \
+  --data='{"code":"WELCOME10*"}' --dbms=sqlite --batch
+```
+
+Burp Suite Pro's active scanner (or OWASP ZAP) flags the same parameter. The `SELECT` sink is easy
+to detect — the `200` vs `404` response is a clear true/false oracle; the stacked-`INSERT` sink is
+blind, so a scanner reports "injectable" but you demonstrate the persistent-code impact manually.
+
+---
+
 ## The fix (for the "how to remediate" part of the talk)
 
 Use **parameterized queries** everywhere user input touches SQL, and never build statements by
@@ -164,12 +231,12 @@ string concatenation. Also don't route user input through `db.exec()` (which all
 statements) — use a single prepared statement.
 
 ```js
-// lookupPromo — bind the value; the active filter stays in SQL
+// SELECT lookup — bind the value; the active filter stays in SQL
 const promo = db.prepare(
   'SELECT code, discount_percent, label FROM promo_codes WHERE code = ? AND active = 1'
 ).get(code);
 
-// logPromoAttempt — prepared statement, one statement only
+// Attempt log — prepared statement, one statement only (never db.exec on user input)
 db.prepare('INSERT INTO promo_attempts (code) VALUES (?)').run(code);
 ```
 
