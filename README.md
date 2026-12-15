@@ -98,6 +98,76 @@ Unlike `prepare().get()`, `db.exec()` executes **stacked statements** — so a p
 
 ---
 
+## Exploiting it from scratch (attacker walkthrough)
+
+This is how a tester reaches the headline payload **without knowing the source code** — probing a
+black box one request at a time. Every request is a JSON `POST /api/apply-promo` with body
+`{"code":"…"}`.
+
+### Step 0 — Baseline: learn the two normal responses
+
+Send a real code and a nonsense code so you know what "yes" and "no" look like:
+
+| Input | Response | Meaning |
+|---|---|---|
+| `WELCOME10` | **200** `{ ok:true, discountPercent:10 }` | a matching, active code was found |
+| `NOPE` | **404** `{ ok:false, "Invalid promo code" }` | nothing matched |
+
+So the app leaks a **1-bit answer**: `200` = "a row matched", `404` = "no row matched". Remember that.
+
+### Step 1 — Probe: is the input going into SQL?
+
+Send a single quote as the code:
+
+```json
+{"code":"'"}
+```
+
+→ **404**. On its own that proves nothing (errors are swallowed by `try/catch`, so a broken query
+just looks like "no match"). You can't rely on error messages here — this is a **blind** target. So
+instead of errors, you use the response as an oracle.
+
+### Step 2 — Confirm the injection with the 200-vs-404 boolean oracle
+
+Take a code you *know* works (`WELCOME10`) and append a condition you control. Behind the scenes the
+query is `… WHERE code = '<input>' AND active = 1`, so your text lands inside the quotes:
+
+| Input | Query becomes | Result |
+|---|---|---|
+| `WELCOME10` | `code = 'WELCOME10' AND active = 1` | **200** (works) |
+| `WELCOME10' AND '1'='2` | `code = 'WELCOME10' AND '1'='2' AND active = 1` | **404** — I broke it with a **false** condition |
+| `WELCOME10' AND '1'='1` | `code = 'WELCOME10' AND '1'='1' AND active = 1` | **200** — …and fixed it with a **true** one |
+
+You changed **only `1=1` vs `1=2`** and the response flipped. A safe (parameterized) app would treat
+the whole string as a literal code *name* and return **404 for both** — there is no code literally
+named `WELCOME10' AND '1'='2`. The flip proves the server is **evaluating your logic as SQL**: that
+is the vulnerability, confirmed with no error message.
+
+### Step 3 — Escalate from "yes/no" to reading hidden data
+
+Now that you know injected logic runs, bypass the `active = 1` filter to reach the disabled internal
+codes you shouldn't see:
+
+```
+x' OR code='STAFF50' --
+```
+
+→ **200**, `STAFF50`, **50%** — a code seeded with `active = 0`. The `--` comments out the rest of
+the query (including `AND active = 1`). You can also enumerate the schema with a `UNION` (the lookup
+upper-cases input, so lower-case any string literals, e.g. `LOWER('promo_codes')`).
+
+### Step 4 — Escalate from read to write (the persistent code)
+
+The lookup sink only **reads**. But the attempt-logging sink uses `db.exec()`, which runs **stacked
+statements** — so you can close its `INSERT` and append your own to plant a brand-new, active code.
+That's the headline payload in the next section.
+
+> **In short:** `'` (does input reach SQL?) → `1=1` vs `1=2` (confirm it executes) → `OR …--`
+> (read what's hidden) → stacked `INSERT` (write your own code). Each step only needs the 200/404
+> oracle you found in Step 0.
+
+---
+
 ## The injection payloads
 
 All are sent as the `code` value to **`POST /api/apply-promo`** (JSON body `{"code":"…"}`),
