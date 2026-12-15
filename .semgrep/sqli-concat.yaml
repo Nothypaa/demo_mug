@@ -1,0 +1,22 @@
+rules:
+  - id: node-sqlite-concatenated-sql
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      SQL built with string interpolation / concatenation is passed to a
+      node:sqlite method (db.prepare / db.exec). If any interpolated value comes
+      from user input this is a SQL injection (CWE-89). Use a parameterized
+      query with ? placeholders instead.
+    metadata:
+      cwe: ["CWE-89: Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection')"]
+      owasp: ["A03:2021 - Injection"]
+      category: security
+      confidence: HIGH
+      references:
+        - https://owasp.org/www-community/attacks/SQL_Injection
+    patterns:
+      - pattern-either:
+          - pattern: $DB.prepare(`...${$X}...`)
+          - pattern: $DB.exec(`...${$X}...`)
+          - pattern: $DB.prepare($A + $B)
+          - pattern: $DB.exec($A + $B)

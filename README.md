@@ -172,30 +172,37 @@ curl -s -X POST http://localhost:4000/api/checkout \
 
 ### Static analysis (SAST) — OpenGrep / Semgrep
 
-A **stock community rule flags all three sinks — no custom rule needed**:
-`javascript.express.security.injection.tainted-sql-string` (CWE-89).
+Two rules ship in [`.semgrep/`](.semgrep/) with `npm` shortcuts (needs
+[OpenGrep](https://github.com/opengrep/opengrep) or Semgrep on your PATH):
 
 ```bash
-# Community ruleset (OpenGrep's mirror of the Semgrep rules)
-git clone --depth 1 https://github.com/opengrep/opengrep-rules
-
-opengrep scan \
-  --config opengrep-rules/javascript/express/security/injection/tainted-sql-string.yaml \
-  server.js
+npm run scan         # all three injection points
+npm run scan:write   # only the stacked db.exec() sink (the "create a code" one)
 ```
 
-Output:
+**`npm run scan`** → all three sinks (CWE-89):
 
 ```
-error  tainted-sql-string
-    97: db.exec(`INSERT INTO promo_attempts (code) VALUES ('${attempted}')`);
-   110: WHERE code = '${code}' AND active = 1`
-   138: WHERE code = '${promoCode}' AND active = 1`
+error  node-sqlite-concatenated-sql
+    97: db.exec(`INSERT INTO promo_attempts (code) VALUES ('${attempted}')`);   # stacked WRITE sink
+   110: WHERE code = '${code}' AND active = 1`                                   # apply-promo SELECT
+   138: WHERE code = '${promoCode}' AND active = 1`                              # checkout SELECT
 3 findings in 1 file
 ```
 
-`semgrep --config p/sql-injection server.js` gives the same result — the rule format is identical,
-so OpenGrep (the open-source fork) and Semgrep are interchangeable here.
+**`npm run scan:write`** → isolates the **write primitive** — the only sink that lets an attacker
+*create* a promo code (not just read one), because `db.exec()` runs stacked statements:
+
+```
+error  node-sqlite-stacked-exec-write
+    97: db.exec(`INSERT INTO promo_attempts (code) VALUES ('${attempted}')`);
+1 finding in 1 file
+```
+
+The stock community rule `javascript.express.security.injection.tainted-sql-string` (from
+`opengrep-rules` / Semgrep's `p/sql-injection`) flags the same three lines — the bundled rules just
+keep the demo self-contained. OpenGrep (the open-source fork) and Semgrep use the same rule format
+and are interchangeable here.
 
 **Why the code is written this way.** The rule's taint tracking in the free engine is
 *intraprocedural* — it follows user input only within a single function. So the SQL is built in

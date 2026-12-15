@@ -6,7 +6,9 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "seed": "node db.js --seed"
+    "seed": "node db.js --seed",
+    "scan": "opengrep scan --config .semgrep/sqli-concat.yaml server.js",
+    "scan:write": "opengrep scan --config .semgrep/stacked-exec-write.yaml server.js"
   },
   "dependencies": {
     "express": "^4.21.2"

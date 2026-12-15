@@ -1,0 +1,20 @@
+rules:
+  - id: node-sqlite-stacked-exec-write
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      SQL built with string interpolation is passed to db.exec(). Unlike
+      prepare().get(), db.exec() runs MULTIPLE (stacked) statements, so injected
+      input can append its own statement, e.g. INSERT INTO promo_codes (...) to
+      create a new, persistent row. This is a WRITE primitive (CWE-89) — an
+      attacker can create their own promo code, not just read existing ones.
+    metadata:
+      cwe: ["CWE-89: Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection')"]
+      owasp: ["A03:2021 - Injection"]
+      category: security
+      confidence: HIGH
+    patterns:
+      - pattern-either:
+          - pattern: $DB.exec(`...${$X}...`)
+          - pattern: $DB.exec($A + $B)
+          - pattern: $DB.exec($A.concat(...))
